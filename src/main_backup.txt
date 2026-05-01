@@ -1,0 +1,152 @@
+#include <Arduino.h>
+
+// HW-040 / KY-040 Anschluesse am Pro Micro
+// CLK -> D2
+// DT  -> D3
+// SW  -> D7 (optional)
+// +   -> VCC
+// GND -> GND
+const uint8_t PIN_CLK = 2;
+const uint8_t PIN_DT = 3;
+const uint8_t PIN_SW = 7;
+
+// Debouncing: Nach einer erkannten Flanke diese Zeit warten, bevor die naechste Flanke akzeptiert wird.
+const unsigned long DEBOUNCE_TIME_MS = 5;
+
+long encoderPosition = 0;
+int lastClk = HIGH;
+int lastDt = HIGH;
+int lastSw = HIGH;
+unsigned long edgeCount = 0;
+unsigned long lastHeartbeatMs = 0;
+unsigned long lastEncoderEventMs = 0;  // Zeitstempel der letzten akzeptierten Encoder-Flanke
+unsigned long lastButtonEventMs = 0;   // Zeitstempel des letzten akzeptierten Button-Events
+
+void setup()
+{
+  Serial.begin(115200);
+  while (!Serial && millis() < 2500)
+  {
+    // Warten auf USB-Serial (32U4), damit Startmeldungen nicht verloren gehen.
+  }
+
+  Serial.println("\n=== HW-040 Encoder Test (Pro Micro) ===");
+  Serial.print("Pins: CLK=D");
+  Serial.print(PIN_CLK);
+  Serial.print(" DT=D");
+  Serial.print(PIN_DT);
+  Serial.print(" SW=D");
+  Serial.println(PIN_SW);
+  Serial.print("digitalPinToInterrupt(CLK)=");
+  Serial.println(digitalPinToInterrupt(PIN_CLK));
+
+  // --- PIN-SELBSTTEST ---
+  // Jeder Pin wird kurz als OUTPUT LOW getrieben und dann zurueckgelesen.
+  // Ergebnis: "OK" bedeutet der Arduino adressiert den richtigen Pin.
+  // ACHTUNG: Encoder muss waehrend dieses Tests abgeklemmt sein
+  //          (oder zumindest nicht gedreht werden).
+  const uint8_t testPins[] = {PIN_CLK, PIN_DT, PIN_SW};
+  const char *testLabels[] = {"CLK", "DT ", "SW "};
+  Serial.println("[SELFTEST] Pin-Roundtrip CLK/DT/SW:");
+  for (uint8_t i = 0; i < 3; i++)
+  {
+    pinMode(testPins[i], OUTPUT);
+    digitalWrite(testPins[i], LOW);
+    delayMicroseconds(50);
+    const int reading = digitalRead(testPins[i]);
+    pinMode(testPins[i], INPUT_PULLUP);
+    delayMicroseconds(50);
+    Serial.print("  D");
+    Serial.print(testPins[i]);
+    Serial.print(" (");
+    Serial.print(testLabels[i]);
+    Serial.print("): drove LOW, read back ");
+    Serial.print(reading);
+    Serial.println(reading == LOW ? " -> OK (Pin reagiert)" : " -> FEHLER! Falscher Pin oder Kurzschluss?");
+  }
+  Serial.println("[SELFTEST] Ende.");
+
+  pinMode(PIN_CLK, INPUT_PULLUP);
+  pinMode(PIN_DT, INPUT_PULLUP);
+  pinMode(PIN_SW, INPUT_PULLUP);
+
+  lastClk = digitalRead(PIN_CLK);
+  lastDt = digitalRead(PIN_DT);
+  lastSw = digitalRead(PIN_SW);
+
+  Serial.print("Initial Levels: CLK=");
+  Serial.print(lastClk);
+  Serial.print(" DT=");
+  Serial.print(lastDt);
+  Serial.print(" SW=");
+  Serial.println(lastSw);
+  Serial.println("Drehe den Encoder oder druecke den Knopf.");
+}
+
+void loop()
+{
+  unsigned long now = millis();
+  const int clk = digitalRead(PIN_CLK);
+  const int dt = digitalRead(PIN_DT);
+  const int sw = digitalRead(PIN_SW);
+
+  // Debounce Encoder: Flanke nur akzeptieren, wenn seit der letzten Flanke genug Zeit vergangen ist.
+  if (clk != lastClk && (now - lastEncoderEventMs) >= DEBOUNCE_TIME_MS)
+  {
+    lastEncoderEventMs = now;
+    edgeCount++;
+
+    // Richtung bei Flanke auf CLK bestimmen.
+    if (dt != clk)
+    {
+      encoderPosition++;
+      Serial.print("[ROT] CW ");
+    }
+    else
+    {
+      encoderPosition--;
+      Serial.print("[ROT] CCW ");
+    }
+
+    Serial.print("| pos=");
+    Serial.print(encoderPosition);
+    Serial.print(" | edges=");
+    Serial.print(edgeCount);
+    Serial.print(" | CLK=");
+    Serial.print(clk);
+    Serial.print(" DT=");
+    Serial.println(dt);
+  }
+
+  // Debounce Button: Auch hier warten auf Stabilisierung (unabhängiger Timer).
+  if (sw != lastSw && (now - lastButtonEventMs) >= DEBOUNCE_TIME_MS)
+  {
+    lastButtonEventMs = now;
+    Serial.print("[BTN] ");
+    if (sw == LOW)
+    {
+      Serial.println("PRESSED");
+    }
+    else
+    {
+      Serial.println("RELEASED");
+    }
+  }
+
+  if (millis() - lastHeartbeatMs >= 2000)
+  {
+    lastHeartbeatMs = millis();
+    Serial.print("[HEARTBEAT] pos=");
+    Serial.print(encoderPosition);
+    Serial.print(" | CLK=");
+    Serial.print(clk);
+    Serial.print(" DT=");
+    Serial.print(dt);
+    Serial.print(" SW=");
+    Serial.println(sw);
+  }
+
+  lastClk = clk;
+  lastDt = dt;
+  lastSw = sw;
+}
